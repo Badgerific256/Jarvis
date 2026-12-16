@@ -15,6 +15,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
+import com.jarvis.assistant.ReliabilityDiagnostics
 import com.jarvis.assistant.Settings
 import com.jarvis.assistant.service.JarvisService
 import java.io.ByteArrayOutputStream
@@ -34,6 +35,11 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        ReliabilityDiagnostics.record(
+            ReliabilityDiagnostics.Component.ACCESSIBILITY,
+            ReliabilityDiagnostics.State.HEALTHY,
+            "AccessibilityService connected",
+        )
         // An enabled accessibility service is a good moment to make sure the listener is running.
         if (Settings(this).wakeWordEnabled) runCatching { JarvisService.startIfSwitchedOn(this) }
     }
@@ -41,9 +47,26 @@ class JarvisAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
+        ReliabilityDiagnostics.record(
+            ReliabilityDiagnostics.Component.ACCESSIBILITY,
+            ReliabilityDiagnostics.State.UNAVAILABLE,
+            "Android unbound the AccessibilityService",
+        )
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         runCatching { island.hide() }
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            ReliabilityDiagnostics.record(
+                ReliabilityDiagnostics.Component.ACCESSIBILITY,
+                ReliabilityDiagnostics.State.UNAVAILABLE,
+                "AccessibilityService destroyed",
+            )
+        }
         super.onDestroy()
     }
 
@@ -243,17 +266,40 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun gesture(path: Path, durationMs: Long): Boolean {
         val latch = CountDownLatch(1)
-        var ok = false
+        var completed = false
+        var cancelled = false
         val desc = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
         val dispatched = dispatchGesture(desc, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) { ok = true; latch.countDown() }
-            override fun onCancelled(gestureDescription: GestureDescription?) { latch.countDown() }
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                completed = true
+                latch.countDown()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                cancelled = true
+                latch.countDown()
+            }
         }, null)
-        if (!dispatched) return false
-        latch.await(durationMs + 3000, TimeUnit.MILLISECONDS)
-        return ok
+        if (!dispatched) {
+            ReliabilityDiagnostics.record(
+                ReliabilityDiagnostics.Component.GESTURE,
+                ReliabilityDiagnostics.State.FAILED,
+                "dispatchGesture rejected the request",
+            )
+            return false
+        }
+        val callbackReceived = latch.await(durationMs + 3000, TimeUnit.MILLISECONDS)
+        val success = callbackReceived && completed
+        val (state, detail) = when {
+            success -> ReliabilityDiagnostics.State.HEALTHY to "Gesture completed"
+            !callbackReceived -> ReliabilityDiagnostics.State.DEGRADED to "Gesture callback timed out"
+            cancelled -> ReliabilityDiagnostics.State.FAILED to "Android cancelled the gesture"
+            else -> ReliabilityDiagnostics.State.FAILED to "Gesture did not complete"
+        }
+        ReliabilityDiagnostics.record(ReliabilityDiagnostics.Component.GESTURE, state, detail)
+        return success
     }
 
     companion object {

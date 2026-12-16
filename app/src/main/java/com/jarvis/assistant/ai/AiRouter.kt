@@ -3,6 +3,7 @@ package com.jarvis.assistant.ai
 import android.content.Context
 import android.os.SystemClock
 import com.jarvis.assistant.ModelProfile
+import com.jarvis.assistant.ReliabilityDiagnostics
 import com.jarvis.assistant.Settings
 import com.jarvis.assistant.memory.MemoryStore
 import com.jarvis.assistant.runtime.EmbeddedRuntime
@@ -45,11 +46,33 @@ class AiRouter(
     override fun ready(profile: ModelProfile, hasAlternative: Boolean, status: (String) -> Unit): Boolean {
         if (profile.id == RuntimeConfig.BUILTIN_PROFILE_ID) return builtinReady(hasAlternative, status)
         if (!Endpoints.isLoopback(profile.baseUrl)) return true
-        return server.prepare(profile.baseUrl, hasAlternative, status)
+        val ready = server.prepare(profile.baseUrl, hasAlternative, status)
+        if (!ready) {
+            ReliabilityDiagnostics.record(
+                ReliabilityDiagnostics.Component.MODEL,
+                ReliabilityDiagnostics.State.DEGRADED,
+                "${profile.name}: local model server is not ready",
+            )
+        }
+        return ready
     }
 
     override fun report(profile: ModelProfile, ok: Boolean) {
-        if (ok) breaker.success(profile.id) else breaker.failure(profile.id)
+        if (ok) {
+            breaker.success(profile.id)
+            ReliabilityDiagnostics.record(
+                ReliabilityDiagnostics.Component.MODEL,
+                ReliabilityDiagnostics.State.HEALTHY,
+                "${profile.name}: model interaction completed",
+            )
+        } else {
+            breaker.failure(profile.id)
+            ReliabilityDiagnostics.record(
+                ReliabilityDiagnostics.Component.MODEL,
+                ReliabilityDiagnostics.State.FAILED,
+                "${profile.name}: model interaction failed; circuit breaker updated",
+            )
+        }
     }
 
     override fun memoryContext(task: String, profile: ModelProfile): String = try {
@@ -62,11 +85,22 @@ class AiRouter(
         val rt = runtime ?: return false
         if (!rt.hasModel()) {
             rt.startDownloadIfNeeded(settings.downloadModelOnMobile) // returns at once; progress shows in the status line
-            status(rt.status.detail.ifBlank { "The on-device model is still downloading." })
+            val detail = rt.status.detail.ifBlank { "The on-device model is still downloading." }
+            ReliabilityDiagnostics.record(
+                ReliabilityDiagnostics.Component.MODEL,
+                ReliabilityDiagnostics.State.DEGRADED,
+                "Embedded model unavailable: $detail",
+            )
+            status(detail)
             return false
         }
         if (rt.health() == ServerHealth.State.OK) { rt.touch(); return true }
         if (hasAlternative) {
+            ReliabilityDiagnostics.record(
+                ReliabilityDiagnostics.Component.MODEL,
+                ReliabilityDiagnostics.State.DEGRADED,
+                "Embedded local model is not healthy; using an available alternative",
+            )
             // Another model can answer now; bring this one up in the background for the next question.
             if (startingInBackground.compareAndSet(false, true)) {
                 Thread({ try { rt.ensureRunning() } finally { startingInBackground.set(false) } }, "jarvis-runtime-start")
@@ -75,7 +109,14 @@ class AiRouter(
             return false
         }
         status("Starting my on-device model…")
-        return rt.ensureRunning()
+        val ready = rt.ensureRunning()
+        ReliabilityDiagnostics.record(
+            ReliabilityDiagnostics.Component.MODEL,
+            if (ready) ReliabilityDiagnostics.State.HEALTHY else ReliabilityDiagnostics.State.UNAVAILABLE,
+            if (ready) "Embedded local model started and passed its readiness check"
+            else "Embedded local model failed its readiness check: ${rt.status.detail}",
+        )
+        return ready
     }
 
     /** Why the local model could not be used, for the spoken error message. */
