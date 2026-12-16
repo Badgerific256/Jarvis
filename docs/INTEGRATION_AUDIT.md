@@ -106,3 +106,15 @@ No files in this protected list were changed in this audit commit.
 ## 8. Audit limitations
 
 This was a remote static source/configuration review through GitHub. It did not execute Gradle, run the Android app, inspect runtime logs, verify model downloads, or test on physical hardware. The audit branch therefore records findings and a safe integration plan; it does not claim that the project currently builds or passes tests.
+
+
+## 9. First reliability integration slice (implemented on integration branch)
+
+The first code slice adds `ReliabilityDiagnostics` as a lightweight in-memory registry with independent signals for Accessibility availability, gesture execution, and model readiness/interaction. It logs structured component/state/detail messages under the `JarvisHealth` tag and retains the latest signal for each component.
+
+- Accessibility lifecycle now records service connection, unbind and destruction independently from process crashes.
+- Gesture execution distinguishes dispatch rejection, Android cancellation, callback timeout and successful completion. The existing Boolean return behavior is preserved.
+- AI routing records local-server readiness and model interaction outcomes without replacing the existing router or circuit breaker.
+- Unit tests verify that Accessibility, gesture and model states do not overwrite one another.
+
+This registry is diagnostic state, not a recovery engine or a user-facing health dashboard. It is in-memory and resets with the process. `CrashReporter` remains the persisted process-crash/ANR reporting mechanism. The new tests and Android build still require CI execution; no pass is claimed until the workflow reports results.
