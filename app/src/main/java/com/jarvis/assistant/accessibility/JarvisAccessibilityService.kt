@@ -266,8 +266,8 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun gesture(path: Path, durationMs: Long): Boolean {
         val latch = CountDownLatch(1)
-        @Volatile var completed = false
-        @Volatile var cancelled = false
+        var completed = false
+        var cancelled = false
         val desc = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
