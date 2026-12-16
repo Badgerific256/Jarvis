@@ -34,7 +34,7 @@ object ReliabilityDiagnostics {
         }
     }
 
-    fun snapshot(): List<Signal> = Component.entries.mapNotNull(signals::get)
+    fun snapshot(): List<Signal> = Component.values().mapNotNull(signals::get)
 
     fun get(component: Component): Signal? = signals[component]
 
