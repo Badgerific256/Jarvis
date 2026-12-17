@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(subtitle)
         content.addView(status)
         content.addView(micButton, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        content.addView(scroll, LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        content.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         content.addView(input)
         content.addView(send)
         setContentView(content)
