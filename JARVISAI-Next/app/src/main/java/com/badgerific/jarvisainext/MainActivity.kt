@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
                 } else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
-        val input = EditText(this).apply { hint = "Or type a command…"; singleLine = true }
+        val input = EditText(this).apply { hint = "Or type a command…"; setSingleLine(true) }
         val send = Button(this).apply { text = "Send"; setOnClickListener { handleUtterance(input.text.toString()) } }
         val scroll = ScrollView(this).apply { addView(transcript) }
         content.addView(heading)
